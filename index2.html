@@ -1,0 +1,202 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rope-a-Dope — iPhone Ultra</title>
+<style>
+  body{margin:0;background:#0b0f14;color:#eaf2ff;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial}
+  .wrap{max-width:920px;margin:10px auto;padding:12px;display:grid;grid-template-columns:1fr 300px;gap:12px}
+  @media (max-width:860px){.wrap{grid-template-columns:1fr}}
+  canvas{width:100%;height:auto;image-rendering:pixelated;background:#0e1420;border-radius:12px}
+  .panel{background:#111824;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:12px}
+  h1{font-size:20px;margin:8px 0}
+  .row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin:8px 0}
+  .value{opacity:.8}
+  input[type=range]{width:100%}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  button{padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.2);background:#182233;color:#eaf2ff}
+  .legend{opacity:.8;font-size:12px}
+  #diag{white-space:pre-wrap;background:#0f1522;border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px;margin-top:8px;font-size:12px}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div>
+      <h1>Rope-a-Dope — iPhone Ultra</h1>
+      <canvas id="c" width="256" height="224"></canvas>
+    </div>
+    <div class="panel">
+      <div class="legend">Status: <span id="stat">paused</span></div>
+      <h3>Roper (on ropes)</h3>
+      <div class="row"><label>Defensive movement</label><span class="value" id="v_rm">50</span></div>
+      <input id="rm" type="range" min="0" max="100" value="50" oninput="updateVal('rm')">
+      <div class="row"><label>Counterpunch volume</label><span class="value" id="v_rc">35</span></div>
+      <input id="rc" type="range" min="0" max="100" value="35" oninput="updateVal('rc')">
+      <div class="row"><label>Defensive skill</label><span class="value" id="v_rd">70</span></div>
+      <input id="rd" type="range" min="0" max="100" value="70" oninput="updateVal('rd')">
+      <h3>Doper (pressuring)</h3>
+      <div class="row"><label>Volume of punching</label><span class="value" id="v_dv">65</span></div>
+      <input id="dv" type="range" min="0" max="100" value="65" oninput="updateVal('dv')">
+      <div class="row"><label>Punching power</label><span class="value" id="v_dp">55</span></div>
+      <input id="dp" type="range" min="0" max="100" value="55" oninput="updateVal('dp')">
+      <div class="btns">
+        <button onclick="startGame()">Start</button>
+        <button onclick="pauseGame()">Pause</button>
+        <button onclick="resetGame()">Reset</button>
+        <button onclick="stepOnce()">Step</button>
+      </div>
+      <div id="diag">diag: ready</div>
+    </div>
+  </div>
+
+<script>
+var c = document.getElementById('c');
+var ctx = c.getContext('2d');
+var W=256,H=224;
+var ring={x:12,y:18,w:232,h:188};
+var roper={x:ring.x+ring.w*0.82,y:ring.y+ring.h*0.70,face:-1,st:100,gd:100,hp:100,p:false,pt:0,over:0,dz:0};
+var doper={x:ring.x+ring.w*0.58,y:roper.y,face:1,st:100,gd:100,hp:100,p:false,pt:0,over:0,dz:0};
+var running=false, t=0, msg="", msgT=0, tick=null;
+
+function updateVal(id){
+  document.getElementById('v_'+id).textContent = document.getElementById(id).value;
+  draw();
+}
+function pixRect(x,y,w,h,fill){ ctx.fillStyle=fill; ctx.fillRect(x|0,y|0,w|0,h|0); }
+function bg(){
+  for(var y=0;y<H;y++){ var s=16+((y/H)*24|0); pixRect(0,y,W,1,'rgb('+(8+s)+','+(12+s)+','+(18+s)+')'); }
+  pixRect(ring.x,ring.y,ring.w,ring.h,'rgb(30,40,56)');
+  var cols=['#b62e2e','#d13b3b','#962323'], levels=[0.22,0.5,0.78];
+  for(var i=0;i<3;i++){ var yy=ring.y+(ring.h*levels[i]|0);
+    for(var x=ring.x;x<ring.x+ring.w;x+=6){ var sag=Math.sin((x/W)*Math.PI)*1.5; pixRect(x,yy+(sag|0),5,1,cols[i]); }
+  }
+}
+function boxer(p,color){
+  pixRect(p.x-6,p.y+10,12,3,'rgba(0,0,0,.4)');
+  pixRect(p.x-5,p.y-18,10,16,color);
+  pixRect(p.x-4,p.y-2,8,6,'#1e2838');
+  pixRect(p.x-6,p.y+4,12,8,'#182233');
+  pixRect(p.x-4,p.y-26,8,8,'#ecd6c6');
+  pixRect(p.x+(p.face*5|0)-2,p.y-16,4,4,'#0e1118');
+  pixRect(p.x-2,p.y-12,4,4,'#0e1118');
+  if(p.p){ var dx=p.face*(6+Math.sin(p.pt*Math.PI)*10)|0; pixRect(p.x+dx-2,p.y-14,4,4,'#0e1118'); }
+  if(p.dz>0 && (((t*10)|0)%2===0)){ ctx.fillStyle='rgba(255,255,255,.4)'; ctx.fillRect(p.x-6,p.y-28,12,40); }
+}
+function bar(x,y,w,v,col){ pixRect(x,y,w,5,'#162028'); pixRect(x+1,y+1,(w-2)*(v/100),3,col); }
+function text(s,x,y){ ctx.fillStyle='#eaf2ff'; ctx.font='8px monospace'; ctx.fillText(s,x,y); }
+
+function draw(){
+  ctx.imageSmoothingEnabled=false;
+  ctx.clearRect(0,0,W,H);
+  bg();
+  boxer(roper,'#ffd166'); boxer(doper,'#62d9ff');
+  bar(10,6,100,roper.hp,'#ffd166'); bar(W-110,6,100,doper.hp,'#62d9ff');
+  bar(10,16,70,roper.st,'#70dcaa'); bar(88,16,70,roper.gd,'#e68250');
+  bar(W-158,16,70,doper.st,'#70dcaa'); bar(W-80,16,70,doper.gd,'#e68250');
+  if(msgT>0){ text(msg,(W/2-60)|0,(H/2)|0); }
+}
+
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+
+function step(){
+  t+=1/30;
+  var mv=document.getElementById('rm').value/100;
+  var ctr=document.getElementById('rc').value/100;
+  var def=document.getElementById('rd').value/100;
+  var vol=document.getElementById('dv').value/100;
+  var pow=document.getElementById('dp').value/100;
+
+  roper.x = ring.x + ring.w*0.82 + Math.sin(t*2)*(2+6*mv);
+  roper.y = ring.y + ring.h*0.70 + Math.sin(t*1.77)*(1+3*mv);
+  doper.x += (ring.x + ring.w*0.62 + Math.sin(t*1.2)*2 - doper.x)*0.08;
+
+  roper.st = clamp(roper.st + (0.7+def)*0.15 - (roper.p?1.0:0), 0,100);
+  doper.st = clamp(doper.st + 0.35 - (vol*1.6 + (doper.p?1.0:0)), 0,100);
+  roper.gd = clamp(roper.gd + (0.25 + def*0.6) - (roper.dz>0?0.6:0), 0,100);
+  doper.gd = clamp(doper.gd + 0.25, 0,100);
+
+  if(Math.random() < (0.6+vol*3.8)*(0.6+doper.st/140)/30){
+    doper.p=true; doper.pt=0; doper.st=Math.max(0,doper.st-(8+vol*6));
+    var reach = Math.abs(doper.x-roper.x) < 36;
+    if(reach){
+      var slip = Math.random() < (mv*0.45 + def*0.25);
+      var block = Math.random() < (def*0.35 + (roper.gd/100)*0.25);
+      if(!(slip||block)){
+        var dmg = (6 + pow*12) * (0.7 + (100-roper.gd)/200);
+        roper.gd = Math.max(0, roper.gd - (8 + pow*10));
+        roper.hp = Math.max(0, roper.hp - dmg*0.35);
+        roper.dz = 0.3;
+        if(roper.gd<25){ roper.over += 1; }
+      } else if(Math.random() < ctr*(0.5 + (1-vol)*0.4)){
+        if(Math.abs(roper.x-doper.x)<36){
+          roper.p=true; roper.pt=0; roper.st=Math.max(0, roper.st-(10 - def*4));
+          if(Math.random() > 0.2){
+            var cd=10 + ctr*30;
+            doper.gd = Math.max(0, doper.gd - cd*0.7);
+            doper.hp = Math.max(0, doper.hp - cd*0.25);
+            doper.dz = 0.25;
+            if(doper.gd<25){ doper.over += 1; }
+          }
+        }
+      }
+    }
+  }
+
+  if(Math.random() < (0.15+ctr*1.6)*(0.6+roper.st/140)/30){
+    if(Math.abs(roper.x-doper.x)<36){
+      roper.p=true; roper.pt=0; roper.st=Math.max(0, roper.st-(10 - def*4));
+      if(Math.random() > 0.25){
+        var cd2=10 + ctr*30;
+        doper.gd = Math.max(0, doper.gd - cd2*0.7);
+        doper.hp = Math.max(0, doper.hp - cd2*0.25);
+        doper.dz = 0.25;
+        if(doper.gd<25){ doper.over += 1; }
+      }
+    }
+  }
+
+  if(roper.p){ roper.pt+=0.12; if(roper.pt>=1){ roper.p=false; roper.pt=0; } }
+  if(doper.p){ doper.pt+=0.12; if(doper.pt>=1){ doper.p=false; doper.pt=0; } }
+  roper.dz=Math.max(0, roper.dz-0.05); doper.dz=Math.max(0, doper.dz-0.05);
+  roper.over=Math.max(0, roper.over-0.5/30); doper.over=Math.max(0, doper.over-0.5/30);
+
+  var roKO = roper.over > (2.5 - document.getElementById('rd').value/80) && roper.st<22 && roper.hp<55;
+  var doKO = doper.over > 3.0 && doper.st<22 && doper.hp<55;
+  if(roKO && Math.random() < (0.08 + document.getElementById('dp').value/100*0.18)){ running=false; msg="KNOCKDOWN! Doper scores."; msgT=3; pauseGame(); }
+  if(doKO && Math.random() < 0.10){ running=false; msg="KNOCKDOWN! Roper scores."; msgT=3; pauseGame(); }
+
+  if(msgT>0){ msgT-=1/30; }
+  draw();
+}
+
+function startGame(){
+  document.getElementById('diag').textContent = 'diag: start clicked';
+  running=true;
+  document.getElementById('stat').textContent='running';
+  if(tick) clearInterval(tick);
+  tick = setInterval(step, 1000/30);
+}
+function pauseGame(){
+  document.getElementById('diag').textContent = 'diag: pause clicked';
+  running=false;
+  document.getElementById('stat').textContent='paused';
+  if(tick){ clearInterval(tick); tick=null; }
+}
+function resetGame(){
+  document.getElementById('diag').textContent = 'diag: reset clicked';
+  pauseGame(); t=0; msg=""; msgT=0;
+  roper={x:ring.x+ring.w*0.82,y:ring.y+ring.h*0.70,face:-1,st:100,gd:100,hp:100,p:false,pt:0,over:0,dz:0};
+  doper={x:ring.x+ring.w*0.58,y:roper.y,face:1,st:100,gd:100,hp:100,p:false,pt:0,over:0,dz:0};
+  draw();
+}
+function stepOnce(){
+  document.getElementById('diag').textContent = 'diag: step clicked';
+  step();
+}
+
+updateVal('rm'); updateVal('rc'); updateVal('rd'); updateVal('dv'); updateVal('dp');
+draw();
+</script>
+</body>
+</html>
